@@ -2,6 +2,10 @@
 package dev.webdesk
 
 import android.content.*
+import android.app.Activity
+import android.appwidget.*
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.concurrent.thread
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.media.AudioManager
@@ -36,7 +40,7 @@ import java.util.*
 
 data class App(val key: String, val name: String, val icon: ImageBitmap)
 data class Widget(val id: Long, val type: String, val x: Float = 24f, val y: Float = 48f, val w: Float = 220f,
-    val h: Float = 110f, val size: Float = 40f, val alpha: Float = .6f, val radius: Float = 24f, val color: Int = 0, val text: String = "Заметка")
+    val h: Float = 110f, val size: Float = 40f, val alpha: Float = .6f, val radius: Float = 24f, val color: Int = 0, val text: String = "Заметка", val appId: Int = -1)
 
 val palette = listOf(0xFF282A2F, 0xFF0B57D0, 0xFF146C2E, 0xFFB3261E, 0xFF6750A4).map { Color(it) }
 
@@ -47,6 +51,13 @@ class Main : ComponentActivity() {
     private var panel by mutableStateOf("")
     private var edit by mutableStateOf(false)
     private var version by mutableIntStateOf(0)
+    private var menu by mutableStateOf<App?>(null)
+    private var picker by mutableStateOf(false)
+    private val host by lazy { AppWidgetHost(this, 1) }
+    private val manager by lazy { AppWidgetManager.getInstance(this) }
+    private val packages = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = loadApps()
+    }
 
     private fun int(key: String, def: Int = 0): Int { version; return prefs.getInt(key, def) }
     private fun str(key: String): String { version; return prefs.getString(key, "") ?: "" }
@@ -58,19 +69,28 @@ class Main : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         loadWidgets()
+        loadApps()
+        registerReceiver(packages, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
+        })
         setContent { Theme { Home() } }
     }
-    override fun onResume() { super.onResume(); loadApps() }
+    override fun onDestroy() { unregisterReceiver(packages); super.onDestroy() }
+    override fun onStart() { super.onStart(); host.startListening() }
+    override fun onStop() { host.stopListening(); super.onStop() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); panel = ""; edit = false }
 
     private fun loadApps() {
+        thread {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val found = packageManager.queryIntentActivities(query, 0).filter { it.activityInfo.packageName != packageName }.map {
             val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
             it.loadIcon(packageManager).apply { setBounds(0, 0, 144, 144); draw(Canvas(bitmap)) }
             App(ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString(), it.loadLabel(packageManager).toString(), bitmap.asImageBitmap())
         }.sortedBy { it.name.lowercase() }
-        apps.clear(); apps.addAll(found)
+        runOnUiThread { apps.clear(); apps.addAll(found) }
+        }
     }
 
     private fun open(intent: Intent) {
@@ -101,6 +121,25 @@ class Main : ComponentActivity() {
     @Composable
     private fun Home() {
         BackHandler { panel = ""; edit = false }
+        menu?.let { app ->
+            val pinned = app.key in str("pins").split(";")
+            val pkg = Uri.parse("package:" + app.key.substringBefore('/'))
+            AlertDialog({ menu = null }, confirmButton = {}, title = { Text(app.name) }, text = {
+                Column {
+                    TextButton({ togglePin(app); menu = null }) { Text(if (pinned) "Открепить" else "Закрепить на полке") }
+                    TextButton({ menu = null; open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)) }) { Text("О приложении") }
+                    TextButton({ menu = null; open(Intent(Intent.ACTION_DELETE, pkg)) }) { Text("Удалить") }
+                }
+            })
+        }
+        if (picker) {
+            val providers = remember { manager.installedProviders.map { it to it.loadLabel(packageManager) }.sortedBy { it.second } }
+            AlertDialog({ picker = false }, confirmButton = {}, title = { Text("Виджеты приложений") }, text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    providers.forEach { (info, label) -> TextButton({ picker = false; bind(info) }) { Text(label) } }
+                }
+            })
+        }
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Desk(Modifier.weight(1f).fillMaxWidth())
             Shelf()
@@ -133,14 +172,14 @@ class Main : ComponentActivity() {
         val shape = if (int("shape") == 1) RoundedCornerShape(30) else CircleShape
         Image(app.icon, app.name, modifier.size(size).scale(scale).clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(source, LocalIndication.current, onLongClick = { togglePin(app) }) { launch(app) }
+            .combinedClickable(source, LocalIndication.current, onLongClick = { menu = app }) { launch(app) }
             .padding(5.dp))
     }
 
     @Composable
     private fun Cell(app: App) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(app, int("icon", 52).dp)
-        Text(app.name, Modifier.padding(top = 4.dp), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (int("labels", 1) == 1) Text(app.name, Modifier.padding(top = 4.dp), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 
     @Composable
@@ -149,7 +188,7 @@ class Main : ComponentActivity() {
         val columns = int("cols")
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             TextField(query, { query = it }, Modifier.fillMaxWidth().clip(CircleShape), placeholder = { Text("Поиск приложений и веба…") }, singleLine = true)
-            val shown = apps.filter { it.name.contains(query, true) }
+            val shown = remember(query, apps.toList()) { apps.filter { it.name.contains(query, true) } }
             if (query.isEmpty()) Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.SpaceEvenly) {
                 str("recents").split(";").take(4).mapNotNull { k -> apps.find { it.key == k } }.forEach { Box(Modifier.weight(1f), Alignment.Center) { Cell(it) } }
             } else if (shown.isEmpty()) TextButton({ open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))) }) { Text("Искать в вебе") }
@@ -180,6 +219,17 @@ class Main : ComponentActivity() {
             Text("Громкость", fontSize = 12.sp)
             Slider(volume, { volume = it; audio.setStreamVolume(AudioManager.STREAM_MUSIC, it.toInt(), 0) },
                 valueRange = 0f..audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat())
+            var light by remember { mutableFloatStateOf(Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128).toFloat()) }
+            Text("Яркость", fontSize = 12.sp)
+            if (Settings.System.canWrite(this@Main)) Slider(light, {
+                light = it
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+                Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, it.toInt())
+            }, valueRange = 5f..255f)
+            else TextButton({ open(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))) }) { Text("Разрешить управление яркостью") }
+            Cycle("Подписи", "labels", listOf(1, 0), listOf("есть", "нет"))
+            Cycle("Полка", "alpha", listOf(80, 95, 50), listOf("обычная", "плотная", "прозрачная"))
+            Tile("Виджет приложения", Modifier.fillMaxWidth()) { panel = ""; picker = true }
             Cycle("Тема", "theme", listOf(0, 1, 2), listOf("авто", "светлая", "тёмная"))
             Cycle("Акцент", "accent", listOf(0, 1), listOf("из обоев", "синий"))
             Cycle("Иконки", "shape", listOf(0, 1), listOf("круг", "сквиркл"))
@@ -208,7 +258,7 @@ class Main : ComponentActivity() {
         }
         Surface(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()
             .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -8) panel = "apps" } },
-            shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .8f)) {
+            shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = int("alpha", 80) / 100f)) {
             Row(Modifier.height(64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { panel = if (panel == "apps") "" else "apps" }, Alignment.Center) {
@@ -241,7 +291,7 @@ class Main : ComponentActivity() {
                     "battery" -> battery()
                     else -> w.text
                 }
-                delay(1000)
+                delay(if (w.type == "note") 60000 else 2000)
             }
         }
         fun drag(resize: Boolean) = Modifier.pointerInput(w.id) {
@@ -256,7 +306,11 @@ class Main : ComponentActivity() {
         }
         Box(Modifier.offset(w.x.dp, w.y.dp).size(w.w.dp, w.h.dp).clip(RoundedCornerShape(w.radius.dp))
             .background(palette[w.color].copy(alpha = w.alpha))) {
-            Text(text, Modifier.align(Alignment.Center).padding(12.dp), color = Color.White, fontSize = w.size.sp,
+            if (w.type == "app") {
+                val info = remember(w.appId) { manager.getAppWidgetInfo(w.appId) }
+                if (info != null) AndroidView({ host.createView(applicationContext, w.appId, info) }, Modifier.fillMaxSize())
+                else Text("Виджет недоступен", Modifier.align(Alignment.Center), color = Color.White)
+            } else Text(text, Modifier.align(Alignment.Center).padding(12.dp), color = Color.White, fontSize = w.size.sp,
                 lineHeight = (w.size * 1.2f).sp, textAlign = TextAlign.Center)
             if (edit) {
                 Box(Modifier.matchParentSize().border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(w.radius.dp))
@@ -267,7 +321,7 @@ class Main : ComponentActivity() {
         if (settings) AlertDialog(
             onDismissRequest = { settings = false; saveWidgets() },
             confirmButton = { TextButton({ settings = false; saveWidgets() }) { Text("Готово") } },
-            dismissButton = { TextButton({ widgets.removeAll { it.id == w.id }; saveWidgets() }) { Text("Удалить") } },
+            dismissButton = { TextButton({ if (w.appId >= 0) host.deleteAppWidgetId(w.appId); widgets.removeAll { it.id == w.id }; saveWidgets() }) { Text("Удалить") } },
             title = { Text("Виджет") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -282,11 +336,43 @@ class Main : ComponentActivity() {
             })
     }
 
+    private fun bind(info: AppWidgetProviderInfo) {
+        val id = host.allocateAppWidgetId()
+        prefs.edit().putInt("pending", id).apply()
+        if (manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)) configure(id)
+        else startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider), 1)
+    }
+
+    private fun configure(id: Int) {
+        if (manager.getAppWidgetInfo(id)?.configure != null &&
+            runCatching { host.startAppWidgetConfigureActivityForResult(this, id, 0, 2, null) }.isSuccess) return
+        addApp(id)
+    }
+
+    private fun addApp(id: Int) {
+        widgets.add(Widget(System.currentTimeMillis(), "app", w = 280f, h = 160f, appId = id))
+        prefs.edit().remove("pending").apply()
+        edit = true
+        saveWidgets()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val id = prefs.getInt("pending", -1)
+        if (id < 0 || requestCode !in 1..2) return
+        if (resultCode != Activity.RESULT_OK) host.deleteAppWidgetId(id)
+        else if (requestCode == 1) configure(id)
+        else addApp(id)
+    }
+
     private fun saveWidgets() {
         val list = JSONArray()
         widgets.forEach {
             list.put(JSONObject().put("id", it.id).put("type", it.type).put("x", it.x).put("y", it.y).put("w", it.w).put("h", it.h)
-                .put("size", it.size).put("alpha", it.alpha).put("radius", it.radius).put("color", it.color).put("text", it.text))
+                .put("size", it.size).put("alpha", it.alpha).put("radius", it.radius).put("color", it.color).put("text", it.text).put("appId", it.appId))
         }
         prefs.edit().putString("widgets2", list.toString()).apply()
     }
@@ -297,7 +383,7 @@ class Main : ComponentActivity() {
             val d = Widget(o.getLong("id"), o.getString("type"))
             fun f(k: String, v: Float) = o.optDouble(k, v.toDouble()).toFloat()
             widgets.add(d.copy(x = f("x", d.x), y = f("y", d.y), w = f("w", d.w), h = f("h", d.h), size = f("size", d.size),
-                alpha = f("alpha", d.alpha), radius = f("radius", d.radius), color = o.optInt("color"), text = o.optString("text", d.text)))
+                alpha = f("alpha", d.alpha), radius = f("radius", d.radius), color = o.optInt("color"), text = o.optString("text", d.text), appId = o.optInt("appId", -1)))
         }
     }
 }
