@@ -12,11 +12,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import dev.magic.launcher.core.data.AppRepository
 import dev.magic.launcher.core.data.ConfigRepository
+import dev.magic.launcher.core.data.LayoutRepository
 import dev.magic.launcher.core.theme.magicTokens
 import dev.magic.launcher.feature.HomeScreen
 
 class MainActivity : ComponentActivity() {
-    private val configs = ConfigRepository()
+    private val configs by lazy { ConfigRepository(applicationContext) }
+    private val layout by lazy { LayoutRepository(applicationContext) }
     private val repo by lazy { AppRepository(applicationContext) }
     private var drawer by mutableStateOf(false)
     private var needsRole by mutableStateOf(false)
@@ -40,7 +42,7 @@ class MainActivity : ComponentActivity() {
             val tokens = remember(config) { magicTokens(this, config) }
             val dock = remember { repo.dockPackages() }
             BackHandler { drawer = false }
-            HomeScreen(apps, config, tokens, dock, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
+            HomeScreen(apps, config, tokens, dock, layout, configs::update, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
         }
     }
 

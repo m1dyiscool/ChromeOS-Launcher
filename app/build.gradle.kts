@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "dev.magic.launcher"
     compileSdk = 35
-    defaultConfig { applicationId = "dev.magic.launcher"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1" }
+    defaultConfig { applicationId = "dev.magic.launcher"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "0.2" }
     signingConfigs { create("magic") { storeFile = file("magic.keystore"); storePassword = "android"; keyAlias = "magic"; keyPassword = "android" } }
     buildTypes { getByName("release") { isMinifyEnabled = true; signingConfig = signingConfigs.getByName("magic"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
     buildFeatures { compose = true }

@@ -11,11 +11,20 @@ import dev.magic.launcher.core.model.AppKey
 import dev.magic.launcher.core.model.LauncherConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.concurrent.thread
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 data class AppModel(val key: AppKey, val label: String, val icon: ImageBitmap)
 
-class ConfigRepository {
-    val config = MutableStateFlow(LauncherConfig())
+class ConfigRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("config", Context.MODE_PRIVATE)
+    val config = MutableStateFlow(runCatching { Json.decodeFromString<LauncherConfig>(prefs.getString("json", "")!!) }.getOrDefault(LauncherConfig()))
+
+    fun update(value: LauncherConfig) {
+        config.value = value
+        prefs.edit().putString("json", Json.encodeToString(value)).apply()
+    }
 }
 
 class AppRepository(private val context: Context) {

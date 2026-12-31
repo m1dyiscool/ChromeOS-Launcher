@@ -4,7 +4,10 @@ package dev.magic.launcher.feature
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.magic.launcher.core.data.LayoutRepository
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.*
@@ -26,30 +29,51 @@ import dev.magic.launcher.core.model.*
 import dev.magic.launcher.core.theme.*
 
 @Composable
-fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, dockPackages: List<String>,
+fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, dockPackages: List<String>, layout: LayoutRepository, update: (LauncherConfig) -> Unit,
                drawer: Boolean, setDrawer: (Boolean) -> Unit, needsRole: Boolean, askRole: () -> Unit, launch: (AppKey) -> Unit) {
     val dock = (dockPackages.mapNotNull { p -> apps.find { it.key.packageName == p } } + apps).distinct().take(config.dock.slots)
-    val pages = apps.filter { it !in dock }.chunked(config.grid.columns * config.grid.rows).ifEmpty { listOf(emptyList()) }
-    val pager = rememberPagerState { pages.size }
+    val items by layout.items.collectAsState()
+    val byKey = remember(apps) { apps.associateBy { it.key } }
+    LaunchedEffect(apps, config.grid) { layout.sync(apps.map { it.key }, dock.map { it.key }, config.grid) }
+    val count = maxOf(config.pager.pageCount, (items.maxOfOrNull { it.page } ?: 0) + 1)
+    val pager = rememberPagerState { count }
+    var folderId by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    val folder = items.find { it.id == folderId }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().layerBlur(config.glass, drawer).safeDrawingPadding()
+        Column(Modifier.fillMaxSize().layerBlur(config.glass, drawer || folder != null).safeDrawingPadding()
             .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -20) setDrawer(true) } }) {
             if (needsRole) BasicText("Сделать лаунчером по умолчанию",
                 Modifier.align(Alignment.CenterHorizontally).glass(tokens, CircleShape, config.glass.strokeWidth).clickable(onClick = askRole).padding(16.dp, 10.dp),
                 style = TextStyle(tokens.text, 13.sp))
-            HorizontalPager(pager, Modifier.weight(1f)) { page ->
-                BoxWithConstraints(Modifier.fillMaxSize().padding(config.grid.paddingH.dp, config.grid.paddingV.dp)) {
-                    val w = maxWidth / config.grid.columns
-                    val h = maxHeight / config.grid.rows
-                    pages[page].forEachIndexed { i, app ->
-                        Box(Modifier.offset(w * (i % config.grid.columns), h * (i / config.grid.columns)).size(w, h), Alignment.Center) {
-                            AppIcon(app, config, tokens, config.labels.onHome, launch)
-                        }
+            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = !menu }, onTap = { menu = false }) }) { page ->
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                    val far = kotlin.math.abs(o)
+                    val pivot = TransformOrigin(if (o < 0) 0f else 1f, .5f)
+                    when (config.pager.effect) {
+                        PageEffect.DEFAULT -> {}
+                        PageEffect.DEPTH -> if (o < 0) { translationX = o * size.width; alpha = 1 - far; scaleX = 1 - far * .25f; scaleY = scaleX }
+                        PageEffect.STACK -> if (o < 0) { translationX = o * size.width; alpha = 1 - far }
+                        PageEffect.CUBE_OUT -> { transformOrigin = pivot; rotationY = -90f * o }
+                        PageEffect.CUBE_IN -> { transformOrigin = pivot; rotationY = 90f * o }
+                        PageEffect.PARALLAX_CARD -> { translationX = o * size.width * .2f; scaleX = 1 - far * .12f; scaleY = scaleX }
+                        PageEffect.ACCORDION -> { transformOrigin = pivot; scaleX = 1 - far }
                     }
+                }) { WorkspacePage(page, items, byKey, config, tokens, layout, launch) { folderId = it } }
+            }
+            if (menu) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
+                Chip("Эффект: " + config.pager.effect.name.lowercase(), tokens) {
+                    update(config.copy(pager = config.pager.copy(effect = PageEffect.entries[(config.pager.effect.ordinal + 1) % PageEffect.entries.size])))
                 }
+                Chip("Форма: " + config.icons.shape.name.lowercase(), tokens) {
+                    update(config.copy(icons = config.icons.copy(shape = IconShape.entries[(config.icons.shape.ordinal + 1) % IconShape.entries.size])))
+                }
+                Chip("Подписи", tokens, config.labels.onHome) { update(config.copy(labels = config.labels.copy(onHome = !config.labels.onHome))) }
+                Chip("+ Страница", tokens) { update(config.copy(pager = config.pager.copy(pageCount = count + 1))) }
             }
             Row(Modifier.align(Alignment.CenterHorizontally).padding(8.dp), Arrangement.spacedBy(6.dp)) {
-                repeat(pages.size) { i ->
+                repeat(count) { i ->
                     val size = config.indicator.dotSize
                     Box(Modifier.size(if (i == pager.currentPage) (size * 3).dp else size.dp, size.dp).clip(CircleShape)
                         .background(tokens.text.copy(alpha = if (i == pager.currentPage) 1f else .4f)))
@@ -61,6 +85,7 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
                 dock.forEach { AppIcon(it, config, tokens, config.labels.inDock, launch) }
             }
         }
+        if (folder != null && !drawer) ExpandedFolder(folder, items, byKey, config, tokens, layout, launch) { folderId = null }
         val a = config.animation
         val motion: FiniteAnimationSpec<IntOffset> = if (a.speed == 0f) snap() else spring(a.damping, a.stiffness / (a.speed * a.speed))
         AnimatedVisibility(drawer, enter = slideInVertically(motion) { it } + fadeIn(), exit = slideOutVertically(motion) { it } + fadeOut()) {
