@@ -40,7 +40,7 @@ class LayoutRepository(context: Context) {
         var list = items.value.mapNotNull { item ->
             val folder = item.folder
             if (folder != null) item.copy(folder = folder.copy(apps = folder.apps.filter { it in installed })).takeIf { it.folder!!.apps.isNotEmpty() }
-            else item.takeIf { it.app in installed && it.app !in dock }
+            else item.takeIf { it.app == null || (it.app in installed && it.app !in dock) }
         }
         val present = list.flatMap { it.folder?.apps ?: listOfNotNull(it.app) }.toSet()
         installed.filter { it !in present && it !in dock }.forEach {

@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.*
 import dev.magic.launcher.core.model.*
 import kotlin.math.*
 
-data class MagicTokens(val accent: Color, val glass: Color, val stroke: Color, val text: Color)
+data class MagicTokens(val accent: Color, val glass: Color, val stroke: Color, val text: Color, val menu: Color)
 
 fun magicTokens(context: Context, c: LauncherConfig): MagicTokens {
     val wall = if (c.theme.mode == ColorMode.WALLPAPER && Build.VERSION.SDK_INT >= 27)
@@ -22,8 +22,10 @@ fun magicTokens(context: Context, c: LauncherConfig): MagicTokens {
     val light = c.theme.mode == ColorMode.LIGHT_GLASS
     val base = if (light) Color.White else if (c.theme.mode == ColorMode.OLED) Color(0xFF141414) else Color(0xFF20242C)
     val extra = if (c.glass.performanceMode || Build.VERSION.SDK_INT < 31) .2f else 0f
-    return MagicTokens(wall?.let { Color(it) } ?: Color(c.theme.accent), base.copy(alpha = c.glass.alpha + extra),
-        Color.White.copy(alpha = c.glass.strokeAlpha), if (light) Color(0xFF16181C) else Color.White)
+    val accent = wall?.let { Color(it) } ?: Color(c.theme.accent)
+    val tinted = lerp(base, accent, if (light) .15f else .28f)
+    return MagicTokens(accent, tinted.copy(alpha = c.glass.alpha + extra),
+        Color.White.copy(alpha = c.glass.strokeAlpha), if (light) Color(0xFF16181C) else Color.White, tinted.copy(alpha = .96f))
 }
 
 object Squircle : Shape {

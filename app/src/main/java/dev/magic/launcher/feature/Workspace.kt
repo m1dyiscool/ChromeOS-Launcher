@@ -11,6 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
@@ -25,7 +28,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppModel>, config: LauncherConfig, tokens: MagicTokens,
-                  layout: LayoutRepository, launch: (AppKey) -> Unit, openFolder: (String) -> Unit) {
+                  layout: LayoutRepository, launch: (AppKey) -> Unit, openFolder: (String) -> Unit, menu: (WorkspaceItem, Rect) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().padding(config.grid.paddingH.dp, config.grid.paddingV.dp)) {
         val w = maxWidth / config.grid.columns
         val h = maxHeight / config.grid.rows
@@ -45,8 +48,10 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
                     }
                 }
                 var drag by remember { mutableStateOf<Offset?>(null) }
+                var bounds by remember { mutableStateOf(Rect.Zero) }
                 val haptic = LocalHapticFeedback.current
                 Box(Modifier.offset(w * item.column, h * item.row).size(w * item.spanX, h * item.spanY)
+                    .onGloballyPositioned { bounds = it.boundsInRoot() }
                     .zIndex(if (drag != null) 1f else 0f)
                     .graphicsLayer {
                         drag?.let { translationX = it.x; translationY = it.y; scaleX = 1.08f; scaleY = 1.08f }
@@ -67,7 +72,7 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
                             if (!done) return@awaitEachGesture
                             val source = current
                             if (moved.getDistance() < viewConfiguration.touchSlop) {
-                                if (source.folder != null) openFolder(source.id)
+                                menu(source, bounds)
                                 return@awaitEachGesture
                             }
                             val x = source.column + (moved.x / w.toPx()).roundToInt()
@@ -80,7 +85,7 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
                                 val target = rest.find { it.page == page && x in it.column until it.column + it.spanX && y in it.row until it.row + it.spanY }
                                 val app = source.app
                                 val moveTo = source.copy(column = x, row = y)
-                                if (target != null && app != null) {
+                                if (target != null && app != null && (target.type == ItemType.APP || target.type == ItemType.FOLDER)) {
                                     val folder = target.folder ?: FolderModel("Папка", apps = listOfNotNull(target.app))
                                     val merged = target.copy(id = if (target.folder == null) "folder:" + System.currentTimeMillis() else target.id,
                                         type = ItemType.FOLDER, app = null, folder = folder.copy(apps = folder.apps + app))
@@ -90,8 +95,9 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
                         }
                     }, Alignment.Center) {
                     val folder = item.folder
-                    if (folder == null) item.app?.let { apps[it] }?.let { Cell(it.label, config, tokens) { Icon(it, config, config.icons.size.dp) } }
-                    else FolderCard(folder, apps, config, tokens)
+                    if (folder == null && item.app == null) WidgetContent(item, config, tokens)
+                    else if (folder == null) item.app?.let { apps[it] }?.let { Cell(it.label, config, tokens) { Icon(it, config, config.icons.size.dp) } }
+                    else if (folder != null) FolderCard(folder, apps, config, tokens)
                 }
             }
         }

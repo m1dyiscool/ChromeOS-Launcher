@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.magic.launcher.core.data.LayoutRepository
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.*
@@ -30,7 +31,7 @@ import dev.magic.launcher.core.theme.*
 
 @Composable
 fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, dockPackages: List<String>, layout: LayoutRepository, update: (LauncherConfig) -> Unit,
-               drawer: Boolean, setDrawer: (Boolean) -> Unit, needsRole: Boolean, askRole: () -> Unit, launch: (AppKey) -> Unit) {
+               pickWidget: (Int) -> Unit, drawer: Boolean, setDrawer: (Boolean) -> Unit, needsRole: Boolean, askRole: () -> Unit, launch: (AppKey) -> Unit) {
     val dock = (dockPackages.mapNotNull { p -> apps.find { it.key.packageName == p } } + apps).distinct().take(config.dock.slots)
     val items by layout.items.collectAsState()
     val byKey = remember(apps) { apps.associateBy { it.key } }
@@ -40,13 +41,14 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
     var folderId by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     val folder = items.find { it.id == folderId }
+    var selected by remember { mutableStateOf<Pair<String, Rect>?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().layerBlur(config.glass, drawer || folder != null).safeDrawingPadding()
             .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -20) setDrawer(true) } }) {
             if (needsRole) BasicText("Сделать лаунчером по умолчанию",
                 Modifier.align(Alignment.CenterHorizontally).glass(tokens, CircleShape, config.glass.strokeWidth).clickable(onClick = askRole).padding(16.dp, 10.dp),
                 style = TextStyle(tokens.text, 13.sp))
-            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = !menu }, onTap = { menu = false }) }) { page ->
+            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) }) { page ->
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
                     val far = kotlin.math.abs(o)
@@ -60,17 +62,7 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
                         PageEffect.PARALLAX_CARD -> { translationX = o * size.width * .2f; scaleX = 1 - far * .12f; scaleY = scaleX }
                         PageEffect.ACCORDION -> { transformOrigin = pivot; scaleX = 1 - far }
                     }
-                }) { WorkspacePage(page, items, byKey, config, tokens, layout, launch) { folderId = it } }
-            }
-            if (menu) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp)) {
-                Chip("Эффект: " + config.pager.effect.name.lowercase(), tokens) {
-                    update(config.copy(pager = config.pager.copy(effect = PageEffect.entries[(config.pager.effect.ordinal + 1) % PageEffect.entries.size])))
-                }
-                Chip("Форма: " + config.icons.shape.name.lowercase(), tokens) {
-                    update(config.copy(icons = config.icons.copy(shape = IconShape.entries[(config.icons.shape.ordinal + 1) % IconShape.entries.size])))
-                }
-                Chip("Подписи", tokens, config.labels.onHome) { update(config.copy(labels = config.labels.copy(onHome = !config.labels.onHome))) }
-                Chip("+ Страница", tokens) { update(config.copy(pager = config.pager.copy(pageCount = count + 1))) }
+                }) { WorkspacePage(page, items, byKey, config, tokens, layout, launch, { folderId = it }) { item, rect -> selected = item.id to rect } }
             }
             Row(Modifier.align(Alignment.CenterHorizontally).padding(8.dp), Arrangement.spacedBy(6.dp)) {
                 repeat(count) { i ->
@@ -86,6 +78,18 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
             }
         }
         if (folder != null && !drawer) ExpandedFolder(folder, items, byKey, config, tokens, layout, launch) { folderId = null }
+        val chosen = items.find { it.id == selected?.first }
+        if (chosen != null) ItemMenu(chosen, selected!!.second, tokens, config, { selected = null }, { folderId = chosen.id }, { changed ->
+            val rest = items.filter { it.id != chosen.id }
+            if (changed == null) layout.save(rest) else if (layout.free(rest, changed, config.grid)) layout.save(rest + changed)
+        }, update)
+        if (menu) HomeMenu(tokens, config, count, update, { kind ->
+            val stack = if (kind == "stack") listOf("clock", "media", "hub") else emptyList()
+            val widget = WorkspaceItem("w:" + System.currentTimeMillis(), if (stack.isEmpty()) ItemType.WIDGET else ItemType.SMART_STACK, 0, 0, 0,
+                spanX = minOf(4, config.grid.columns), spanY = 2, shortcutId = kind, stack = stack)
+            layout.save(items + layout.place(items, widget, pager.currentPage, config.grid))
+            menu = false
+        }, { pickWidget(pager.currentPage) }) { menu = false }
         val a = config.animation
         val motion: FiniteAnimationSpec<IntOffset> = if (a.speed == 0f) snap() else spring(a.damping, a.stiffness / (a.speed * a.speed))
         AnimatedVisibility(drawer, enter = slideInVertically(motion) { it } + fadeIn(), exit = slideOutVertically(motion) { it } + fadeOut()) {

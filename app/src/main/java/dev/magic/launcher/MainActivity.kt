@@ -1,6 +1,21 @@
 package dev.magic.launcher
 
+import android.app.WallpaperManager
 import android.app.role.RoleManager
+import android.appwidget.*
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.*
+import dev.magic.launcher.core.model.*
+import dev.magic.launcher.feature.LocalWidgetHost
 import android.content.*
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +32,13 @@ import dev.magic.launcher.core.theme.magicTokens
 import dev.magic.launcher.feature.HomeScreen
 
 class MainActivity : ComponentActivity() {
+    private val host by lazy { AppWidgetHost(applicationContext, 7) }
+    private val manager by lazy { AppWidgetManager.getInstance(this) }
+    private var providers by mutableStateOf<Int?>(null)
+    private var wallpaper by mutableIntStateOf(0)
+    private var pendingId = -1
+    private var pendingPage = 0
+
     private val configs by lazy { ConfigRepository(applicationContext) }
     private val layout by lazy { LayoutRepository(applicationContext) }
     private val repo by lazy { AppRepository(applicationContext) }
@@ -29,6 +51,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingId = savedInstanceState?.getInt("id", -1) ?: -1
+        pendingPage = savedInstanceState?.getInt("page") ?: 0
+        if (Build.VERSION.SDK_INT >= 27) WallpaperManager.getInstance(this).addOnColorsChangedListener({ _, _ -> wallpaper++ }, Handler(Looper.getMainLooper()))
         repo.reload()
         registerReceiver(packages, IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -39,11 +64,63 @@ class MainActivity : ComponentActivity() {
         setContent {
             val config by configs.config.collectAsState()
             val apps by repo.apps.collectAsState()
-            val tokens = remember(config) { magicTokens(this, config) }
+            val tokens = remember(config, wallpaper) { magicTokens(this, config) }
             val dock = remember { repo.dockPackages() }
             BackHandler { drawer = false }
-            HomeScreen(apps, config, tokens, dock, layout, configs::update, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
+            CompositionLocalProvider(LocalWidgetHost provides host) {
+            HomeScreen(apps, config, tokens, dock, layout, configs::update, { providers = it }, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
+            }
+            providers?.let { page ->
+                val list = remember { manager.installedProviders.map { it to it.loadLabel(packageManager) }.sortedBy { it.second } }
+                BackHandler { providers = null }
+                LazyColumn(Modifier.fillMaxSize().background(tokens.menu).safeDrawingPadding().padding(16.dp)) {
+                    items(list) { (info, label) ->
+                        BasicText(label, Modifier.fillMaxWidth().clickable { providers = null; bind(info, page) }.padding(12.dp),
+                            style = TextStyle(tokens.text, 15.sp))
+                    }
+                }
+            }
         }
+    }
+
+    override fun onStart() { super.onStart(); host.startListening() }
+    override fun onStop() { host.stopListening(); super.onStop() }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("id", pendingId)
+        outState.putInt("page", pendingPage)
+    }
+
+    private fun bind(info: AppWidgetProviderInfo, page: Int) {
+        pendingId = host.allocateAppWidgetId()
+        pendingPage = page
+        if (manager.bindAppWidgetIdIfAllowed(pendingId, info.profile, info.provider, null)) configure()
+        else startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingId)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider), 2)
+    }
+
+    private fun configure() {
+        if (manager.getAppWidgetInfo(pendingId)?.configure != null &&
+            runCatching { host.startAppWidgetConfigureActivityForResult(this, pendingId, 0, 3, null) }.isSuccess) return
+        addWidget()
+    }
+
+    private fun addWidget() {
+        val grid = configs.config.value.grid
+        val widget = WorkspaceItem("w:$pendingId", ItemType.WIDGET, 0, 0, 0, spanX = minOf(4, grid.columns), spanY = 2, widgetId = pendingId)
+        layout.save(layout.items.value + layout.place(layout.items.value, widget, pendingPage, grid))
+        pendingId = -1
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode !in 2..3 || pendingId < 0) return
+        if (resultCode != RESULT_OK) host.deleteAppWidgetId(pendingId)
+        else if (requestCode == 2) configure()
+        else addWidget()
     }
 
     override fun onResume() {
