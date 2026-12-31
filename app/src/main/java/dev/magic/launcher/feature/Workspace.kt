@@ -106,7 +106,7 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
 
 @Composable
 private fun Icon(app: AppModel, config: LauncherConfig, size: Dp) =
-    Image(app.icon, app.label, Modifier.size(size).clip(iconShape(config.icons)))
+    AppImage(app, config.icons, Modifier.size(size))
 
 @Composable
 private fun Cell(label: String, config: LauncherConfig, tokens: MagicTokens, content: @Composable () -> Unit) {

@@ -117,8 +117,7 @@ private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTo
 @Composable
 private fun AppIcon(app: AppModel, config: LauncherConfig, tokens: MagicTokens, label: Boolean, launch: (AppKey) -> Unit) {
     Column(Modifier.clickable { launch(app.key) }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(app.icon, app.label, Modifier.size(config.icons.size.dp).clip(iconShape(config.icons))
-            .then(if (config.icons.uniformBacking) Modifier.background(Color.White) else Modifier))
+        AppImage(app, config.icons, Modifier.size(config.icons.size.dp))
         if (label) BasicText(app.label, Modifier.padding(top = 4.dp), maxLines = config.labels.maxLines, overflow = TextOverflow.Ellipsis,
             style = TextStyle(tokens.text, config.labels.size.sp, FontWeight(config.labels.weight), textAlign = TextAlign.Center,
                 shadow = if (config.labels.shadow) Shadow(Color.Black.copy(alpha = .5f), blurRadius = 6f) else null))

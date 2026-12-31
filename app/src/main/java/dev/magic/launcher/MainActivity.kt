@@ -16,6 +16,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import dev.magic.launcher.core.model.*
 import dev.magic.launcher.feature.LocalWidgetHost
+import dev.magic.launcher.feature.LocalIconColors
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import android.content.*
 import android.os.Build
 import android.os.Bundle
@@ -67,7 +70,10 @@ class MainActivity : ComponentActivity() {
             val tokens = remember(config, wallpaper) { magicTokens(this, config) }
             val dock = remember { repo.dockPackages() }
             BackHandler { drawer = false }
-            CompositionLocalProvider(LocalWidgetHost provides host) {
+            val iconColors = if (!config.icons.themed) null
+                else if (config.theme.mode == ColorMode.LIGHT_GLASS) lerp(Color.White, tokens.accent, .2f) to lerp(Color.Black, tokens.accent, .55f)
+                else lerp(Color(0xFF15171C), tokens.accent, .3f) to lerp(Color.White, tokens.accent, .35f)
+            CompositionLocalProvider(LocalWidgetHost provides host, LocalIconColors provides iconColors) {
             HomeScreen(apps, config, tokens, dock, layout, configs::update, { providers = it }, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
             }
             providers?.let { page ->

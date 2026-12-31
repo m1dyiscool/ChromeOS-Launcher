@@ -109,6 +109,9 @@ fun HomeMenu(tokens: MagicTokens, config: LauncherConfig, pages: Int, update: (L
                         update(config.copy(icons = config.icons.copy(shape = IconShape.entries[(config.icons.shape.ordinal + 1) % IconShape.entries.size])))
                     }
                 }
+                Entry(if (config.icons.themed) "Иконки: под обои" else "Иконки: оригинальные", tokens) {
+                    update(config.copy(icons = config.icons.copy(themed = !config.icons.themed)))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Entry(if (config.labels.onHome) "Подписи: вкл" else "Подписи: выкл", tokens, Modifier.weight(1f)) {
                         update(config.copy(labels = config.labels.copy(onHome = !config.labels.onHome)))

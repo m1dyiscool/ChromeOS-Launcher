@@ -3,7 +3,10 @@ package dev.magic.launcher.core.data
 import android.content.*
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -15,7 +18,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-data class AppModel(val key: AppKey, val label: String, val icon: ImageBitmap)
+data class AppModel(val key: AppKey, val label: String, val icon: ImageBitmap, val glyph: ImageBitmap)
 
 class ConfigRepository(context: Context) {
     private val prefs = context.getSharedPreferences("config", Context.MODE_PRIVATE)
@@ -39,9 +42,37 @@ class AppRepository(private val context: Context) {
                 val icon = it.loadIcon(pm)
                 icon.setBounds(0, 0, 168, 168)
                 icon.draw(Canvas(bitmap))
-                AppModel(AppKey(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(pm).toString(), bitmap.asImageBitmap())
+                AppModel(AppKey(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(pm).toString(), bitmap.asImageBitmap(), glyph(icon).asImageBitmap())
             }.sortedBy { it.label.lowercase() }
         }
+    }
+
+    /** Alpha mask for themed icons: the app's monochrome layer when it has one, otherwise derived from brightness. */
+    private fun glyph(icon: Drawable): Bitmap {
+        val result = Bitmap.createBitmap(168, 168, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        val adaptive = icon as? AdaptiveIconDrawable
+        val mono = if (Build.VERSION.SDK_INT >= 33) adaptive?.monochrome else null
+        val layer = mono ?: adaptive?.foreground
+        if (layer != null) {
+            layer.setBounds(-42, -42, 210, 210)
+            layer.draw(canvas)
+        } else {
+            icon.setBounds(28, 28, 140, 140)
+            icon.draw(canvas)
+        }
+        if (mono == null) {
+            val pixels = IntArray(168 * 168)
+            result.getPixels(pixels, 0, 168, 0, 0, 168, 168)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val light = (android.graphics.Color.red(p) * 3 + android.graphics.Color.green(p) * 6 + android.graphics.Color.blue(p)) / 10
+                val alpha = android.graphics.Color.alpha(p) * (64 + light * 3 / 4) / 255
+                pixels[i] = android.graphics.Color.argb(alpha, 255, 255, 255)
+            }
+            result.setPixels(pixels, 0, 168, 0, 0, 168, 168)
+        }
+        return result
     }
 
     fun dockPackages(): List<String> = listOf(
