@@ -35,14 +35,16 @@ val LocalWidgetHost = staticCompositionLocalOf<AppWidgetHost?> { null }
 
 @Composable
 fun WidgetContent(item: WorkspaceItem, config: LauncherConfig, tokens: MagicTokens) {
-    val shape = RoundedCornerShape(config.glass.cardRadius.dp)
-    val card = Modifier.fillMaxSize().padding(4.dp)
+    val shape = RoundedCornerShape((item.radius ?: config.glass.cardRadius).dp)
+    val card = Modifier.fillMaxSize().padding(item.inset.dp)
+    val backed = if (!item.frame) card else card.glass(
+        tokens.copy(glass = tokens.glass.copy(alpha = item.alpha ?: tokens.glass.alpha)), shape, config.glass.strokeWidth)
     val widgetId = item.widgetId
     if (widgetId != null) {
         val context = LocalContext.current
         val host = LocalWidgetHost.current
         val info = remember(widgetId) { AppWidgetManager.getInstance(context).getAppWidgetInfo(widgetId) }
-        if (host != null && info != null) BoxWithConstraints(card.clip(shape)) {
+        if (host != null && info != null) BoxWithConstraints(if (item.frame) backed else card.clip(shape)) {
             val width = maxWidth.value.toInt()
             val height = maxHeight.value.toInt()
             AndroidView({ host.createView(context.applicationContext, widgetId, info) }, Modifier.fillMaxSize()) {
@@ -50,16 +52,16 @@ fun WidgetContent(item: WorkspaceItem, config: LauncherConfig, tokens: MagicToke
                 it.updateAppWidgetSize(null, width, height, width, height)
             }
         }
-        else Box(card.glass(tokens, shape, config.glass.strokeWidth), Alignment.Center) { Label("Виджет недоступен", tokens, 13) }
+        else Box(backed, Alignment.Center) { Label("Виджет недоступен", tokens, 13) }
     } else if (item.type == ItemType.SMART_STACK) {
-        val pager = rememberPagerState { item.stack.size }
-        Box(card.glass(tokens, shape, config.glass.strokeWidth)) {
-            VerticalPager(pager, Modifier.fillMaxSize()) { Builtin(item.stack[it], config, tokens) }
+        val pager = key(item.stack) { rememberPagerState { item.stack.size } }
+        Box(backed) {
+            VerticalPager(pager, Modifier.fillMaxSize()) { Builtin(item.stack[it], item.style ?: config.widgets.clockLayout, tokens) }
             Column(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp), Arrangement.spacedBy(4.dp)) {
                 repeat(item.stack.size) { Box(Modifier.size(5.dp).clip(CircleShape).background(tokens.text.copy(alpha = if (it == pager.currentPage) 1f else .35f))) }
             }
         }
-    } else Box(card.glass(tokens, shape, config.glass.strokeWidth)) { Builtin(item.shortcutId.orEmpty(), config, tokens) }
+    } else Box(backed) { Builtin(item.shortcutId.orEmpty(), item.style ?: config.widgets.clockLayout, tokens) }
 }
 
 @Composable
@@ -67,10 +69,10 @@ private fun Label(text: String, tokens: MagicTokens, size: Int, weight: FontWeig
     BasicText(text, maxLines = 1, style = TextStyle(tokens.text, size.sp, weight))
 
 @Composable
-private fun Builtin(kind: String, config: LauncherConfig, tokens: MagicTokens) {
+private fun Builtin(kind: String, clock: ClockLayout, tokens: MagicTokens) {
     Box(Modifier.fillMaxSize().padding(14.dp), Alignment.Center) {
         when (kind) {
-            "clock" -> Clock(config.widgets.clockLayout, tokens)
+            "clock" -> Clock(clock, tokens)
             "media" -> Media(tokens)
             else -> Hub(tokens)
         }

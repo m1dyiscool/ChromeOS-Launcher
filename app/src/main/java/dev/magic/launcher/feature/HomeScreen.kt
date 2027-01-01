@@ -38,10 +38,10 @@ import dev.magic.launcher.core.theme.*
 @Composable
 fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, dockPackages: List<String>, layout: LayoutRepository, update: (LauncherConfig) -> Unit,
                pickWidget: (Int) -> Unit, drawer: Boolean, setDrawer: (Boolean) -> Unit, needsRole: Boolean, home: Int, askRole: () -> Unit, launch: (AppKey) -> Unit) {
-    val dock = (dockPackages.mapNotNull { p -> apps.find { it.key.packageName == p } } + apps).distinct().take(config.dock.slots)
+    val dock = (config.dock.pinned.mapNotNull { id -> apps.find { it.key.packageName + "/" + it.key.activity == id } } + dockPackages.mapNotNull { p -> apps.find { it.key.packageName == p } } + apps).distinct().take(config.dock.slots)
     val items by layout.items.collectAsState()
     val byKey = remember(apps) { apps.associateBy { it.key } }
-    LaunchedEffect(apps, config.grid, config.drawer.homeApps) {
+    LaunchedEffect(apps, config.grid, config.drawer.homeApps, config.dock.pinned) {
         if (apps.isEmpty()) return@LaunchedEffect
         layout.showApps(config.drawer.homeApps)
         layout.sync(apps.map { it.key }, (if (config.drawer.homeApps) dock else apps).map { it.key }, config.grid)
@@ -124,12 +124,12 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
         val chosen = items.find { it.id == selected?.first }
         if (chosen != null) ItemMenu(chosen, selected!!.second, tokens, config, { selected = null }, { folderId = chosen.id }, { changed ->
             val rest = items.filter { it.id != chosen.id }
-            if (changed == null) layout.save(rest) else if (layout.free(rest, changed, config.grid)) layout.save(rest + changed)
-        }, update) { editing = it }
-        if (quick) QuickPanel(tokens, { quick = false; settings = true }) { quick = false }
-        if (settings) SettingsScreen(apps, config, tokens, layout, update) { settings = false }
-        if (searching) Search(apps, config, tokens, update, launch) { searching = false }
-        editing?.let { key -> byKey[key]?.let { AppEditor(it, config, tokens, update) { editing = null } } }
+            if (changed == null) layout.save(rest)
+            else if (changed.id != chosen.id || changed.page != chosen.page) layout.save(
+                (if (changed.id != chosen.id) items else rest) + layout.place(if (changed.id != chosen.id) items else rest, changed, changed.page, config.grid))
+            else if (layout.free(rest, changed, config.grid)) layout.save(rest + changed)
+            else android.widget.Toast.makeText(context, "Здесь не хватает места", android.widget.Toast.LENGTH_SHORT).show()
+        }, update, apps.find { it.key == chosen.app }) { editing = it }
         if (menu) HomeMenu(tokens, config, count, update, { kind ->
             val stack = if (kind == "stack") listOf("clock", "media", "hub") else emptyList()
             val widget = WorkspaceItem("w:" + System.currentTimeMillis(), if (stack.isEmpty()) ItemType.WIDGET else ItemType.SMART_STACK, 0, 0, 0,
