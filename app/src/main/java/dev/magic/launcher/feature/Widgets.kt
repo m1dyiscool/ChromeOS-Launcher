@@ -42,7 +42,14 @@ fun WidgetContent(item: WorkspaceItem, config: LauncherConfig, tokens: MagicToke
         val context = LocalContext.current
         val host = LocalWidgetHost.current
         val info = remember(widgetId) { AppWidgetManager.getInstance(context).getAppWidgetInfo(widgetId) }
-        if (host != null && info != null) AndroidView({ host.createView(context.applicationContext, widgetId, info) }, card.clip(shape))
+        if (host != null && info != null) BoxWithConstraints(card.clip(shape)) {
+            val width = maxWidth.value.toInt()
+            val height = maxHeight.value.toInt()
+            AndroidView({ host.createView(context.applicationContext, widgetId, info) }, Modifier.fillMaxSize()) {
+                @Suppress("DEPRECATION")
+                it.updateAppWidgetSize(null, width, height, width, height)
+            }
+        }
         else Box(card.glass(tokens, shape, config.glass.strokeWidth), Alignment.Center) { Label("Виджет недоступен", tokens, 13) }
     } else if (item.type == ItemType.SMART_STACK) {
         val pager = rememberPagerState { item.stack.size }

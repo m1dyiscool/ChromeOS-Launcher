@@ -20,6 +20,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
@@ -34,7 +36,7 @@ import dev.magic.launcher.core.theme.*
 
 @Composable
 fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, dockPackages: List<String>, layout: LayoutRepository, update: (LauncherConfig) -> Unit,
-               pickWidget: (Int) -> Unit, drawer: Boolean, setDrawer: (Boolean) -> Unit, needsRole: Boolean, askRole: () -> Unit, launch: (AppKey) -> Unit) {
+               pickWidget: (Int) -> Unit, drawer: Boolean, setDrawer: (Boolean) -> Unit, needsRole: Boolean, home: Int, askRole: () -> Unit, launch: (AppKey) -> Unit) {
     val dock = (dockPackages.mapNotNull { p -> apps.find { it.key.packageName == p } } + apps).distinct().take(config.dock.slots)
     val items by layout.items.collectAsState()
     val byKey = remember(apps) { apps.associateBy { it.key } }
@@ -45,15 +47,44 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
     var menu by remember { mutableStateOf(false) }
     val folder = items.find { it.id == folderId }
     var searching by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var quick by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun act(trigger: GestureTrigger) {
+        when (config.gestures[trigger]?.type) {
+            ActionType.DRAWER -> setDrawer(true)
+            ActionType.SEARCH -> searching = true
+            ActionType.SETTINGS -> settings = true
+            ActionType.QUICK_SETTINGS -> quick = true
+            ActionType.NOTIFICATIONS -> runCatching {
+                @android.annotation.SuppressLint("WrongConstant")
+                val bar = context.getSystemService("statusbar")
+                Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(bar)
+            }
+            else -> {}
+        }
+    }
+    val gesture by rememberUpdatedState(::act)
+    LaunchedEffect(home) {
+        if (home > 0) {
+            if (searching || settings || quick || folderId != null) { searching = false; settings = false; quick = false; folderId = null }
+            else gesture(GestureTrigger.HOME)
+        }
+    }
     var editing by remember { mutableStateOf<AppKey?>(null) }
     var selected by remember { mutableStateOf<Pair<String, Rect>?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().layerBlur(config.glass, drawer || folder != null).safeDrawingPadding()
-            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -20) setDrawer(true) else if (dy > 20) searching = true } }) {
+            .pointerInput(Unit) {
+                var total = 0f
+                detectVerticalDragGestures(onDragStart = { total = 0f }, onDragEnd = {
+                    if (total < -80) gesture(GestureTrigger.SWIPE_UP) else if (total > 80) gesture(GestureTrigger.SWIPE_DOWN)
+                }) { _, dy -> total += dy }
+            }) {
             if (needsRole) BasicText("Сделать лаунчером по умолчанию",
                 Modifier.align(Alignment.CenterHorizontally).glass(tokens, CircleShape, config.glass.strokeWidth).clickable(onClick = askRole).padding(16.dp, 10.dp),
                 style = TextStyle(tokens.text, 13.sp))
-            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }) }) { page ->
+            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }, onDoubleTap = { gesture(GestureTrigger.DOUBLE_TAP) }) }) { page ->
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
                     val far = kotlin.math.abs(o)
@@ -88,6 +119,8 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
             val rest = items.filter { it.id != chosen.id }
             if (changed == null) layout.save(rest) else if (layout.free(rest, changed, config.grid)) layout.save(rest + changed)
         }, update) { editing = it }
+        if (quick) QuickPanel(tokens, { quick = false; settings = true }) { quick = false }
+        if (settings) SettingsScreen(apps, config, tokens, layout, update) { settings = false }
         if (searching) Search(apps, config, tokens, update, launch) { searching = false }
         editing?.let { key -> byKey[key]?.let { AppEditor(it, config, tokens, update) { editing = null } } }
         if (menu) HomeMenu(tokens, config, count, update, { kind ->
@@ -96,20 +129,31 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
                 spanX = minOf(4, config.grid.columns), spanY = 2, shortcutId = kind, stack = stack)
             layout.save(items + layout.place(items, widget, pager.currentPage, config.grid))
             menu = false
-        }, { pickWidget(pager.currentPage) }) { menu = false }
+        }, { pickWidget(pager.currentPage) }, { menu = false; settings = true }) { menu = false }
         val a = config.animation
         val motion: FiniteAnimationSpec<IntOffset> = if (a.speed == 0f) snap() else spring(a.damping, a.stiffness / (a.speed * a.speed))
         AnimatedVisibility(drawer, enter = slideInVertically(motion) { it } + fadeIn(), exit = slideOutVertically(motion) { it } + fadeOut()) {
-            Drawer(apps, config, tokens, launch)
+            Drawer(apps, config, tokens, launch) { setDrawer(false) }
         }
     }
 }
 
 @Composable
-private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, launch: (AppKey) -> Unit) {
+private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, launch: (AppKey) -> Unit, close: () -> Unit) {
+    val dismiss by rememberUpdatedState(close)
+    val pull = remember {
+        object : NestedScrollConnection {
+            var pulled = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                pulled = if (available.y > 0 && source == NestedScrollSource.UserInput) pulled + available.y else 0f
+                if (pulled > 160f) { pulled = 0f; dismiss() }
+                return Offset.Zero
+            }
+        }
+    }
     var query by remember { mutableStateOf("") }
     val shown = remember(apps, query) { apps.filter { it.label.contains(query, true) || it.key.packageName.contains(query, true) } }
-    Column(Modifier.fillMaxSize().background(tokens.glass).background(tokens.glass).safeDrawingPadding().padding(config.grid.paddingH.dp)) {
+    Column(Modifier.fillMaxSize().nestedScroll(pull).background(tokens.glass).background(tokens.glass).safeDrawingPadding().padding(config.grid.paddingH.dp)) {
         Box(Modifier.fillMaxWidth().glass(tokens, CircleShape, config.glass.strokeWidth).padding(20.dp, 14.dp)) {
             if (query.isEmpty()) BasicText("Поиск", style = TextStyle(tokens.text.copy(alpha = .6f), 15.sp))
             BasicTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,

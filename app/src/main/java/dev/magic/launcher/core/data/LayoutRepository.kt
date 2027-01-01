@@ -46,6 +46,12 @@ class LayoutRepository(context: Context) {
         installed.filter { it !in present && it !in dock }.forEach {
             list = list + place(list, WorkspaceItem(it.id(), ItemType.APP, 0, 0, 0, app = it), 0, grid)
         }
+        // Items left outside a shrunken grid move to the next free spot.
+        list.filter { it.column + it.spanX > grid.columns || it.row + it.spanY > grid.rows }.forEach {
+            val rest = list.filter { other -> other.id != it.id }
+            val fitted = it.copy(spanX = minOf(it.spanX, grid.columns), spanY = minOf(it.spanY, grid.rows))
+            list = rest + place(rest, fitted, it.page, grid)
+        }
         if (list != items.value) save(list)
     }
 }

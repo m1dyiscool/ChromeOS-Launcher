@@ -51,5 +51,6 @@ enum class FolderSize { SMALL, LARGE_2X2, LARGE_2X1 }
     val widgets: WidgetConfig = WidgetConfig(), val animation: AnimationConfig = AnimationConfig(), val glass: GlassConfig = GlassConfig(),
     val theme: ThemeConfig = ThemeConfig(), val overrides: Map<String, AppOverride> = emptyMap(),
     val gestures: Map<GestureTrigger, GestureAction> = mapOf(
-        GestureTrigger.SWIPE_UP to GestureAction(ActionType.DRAWER), GestureTrigger.SWIPE_DOWN to GestureAction(ActionType.SEARCH))
+        GestureTrigger.SWIPE_UP to GestureAction(ActionType.DRAWER), GestureTrigger.SWIPE_DOWN to GestureAction(ActionType.SEARCH),
+        GestureTrigger.DOUBLE_TAP to GestureAction(ActionType.QUICK_SETTINGS))
 )

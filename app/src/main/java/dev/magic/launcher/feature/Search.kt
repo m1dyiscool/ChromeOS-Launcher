@@ -71,7 +71,8 @@ fun Search(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, up
         }
         val hidden = config.overrides.filterValues { it.hidden }
         if (hidden.isNotEmpty()) Chip("Вернуть скрытые: ${hidden.size}", tokens) {
-            update(config.copy(overrides = config.overrides.mapValues { it.value.copy(hidden = false) }))
+            val restore = { update(config.copy(overrides = config.overrides.mapValues { it.value.copy(hidden = false) })) }
+            if (config.drawer.lockHidden) unlock(context, restore) else restore()
         }
     }
 }

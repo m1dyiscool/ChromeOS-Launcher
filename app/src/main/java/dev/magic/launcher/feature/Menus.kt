@@ -82,7 +82,7 @@ fun ItemMenu(item: WorkspaceItem, anchor: Rect, tokens: MagicTokens, config: Lau
 /** Bottom sheet shown after a long press on an empty spot. */
 @Composable
 fun HomeMenu(tokens: MagicTokens, config: LauncherConfig, pages: Int, update: (LauncherConfig) -> Unit, addWidget: (String) -> Unit,
-             pickWidget: () -> Unit, close: () -> Unit) {
+             pickWidget: () -> Unit, openSettings: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     var widgets by remember { mutableStateOf(false) }
     BackHandler(onBack = close)
@@ -97,6 +97,7 @@ fun HomeMenu(tokens: MagicTokens, config: LauncherConfig, pages: Int, update: (L
                 Entry("Умная стопка", tokens) { addWidget("stack") }
                 Entry("Виджеты приложений…", tokens) { close(); pickWidget() }
             } else {
+                Entry("Настройки лаунчера", tokens) { openSettings() }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Entry("Обои", tokens, Modifier.weight(1f)) {
                         close(); context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Обои"))

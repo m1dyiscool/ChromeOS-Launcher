@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private val manager by lazy { AppWidgetManager.getInstance(this) }
     private var providers by mutableStateOf<Int?>(null)
     private var wallpaper by mutableIntStateOf(0)
+    private var home by mutableIntStateOf(0)
     private var pendingId = -1
     private var pendingPage = 0
 
@@ -84,10 +85,10 @@ class MainActivity : ComponentActivity() {
                 else if (config.theme.mode == ColorMode.LIGHT_GLASS) lerp(Color.White, tokens.accent, .2f) to lerp(Color.Black, tokens.accent, .55f)
                 else lerp(Color(0xFF15171C), tokens.accent, .3f) to lerp(Color.White, tokens.accent, .35f)
             CompositionLocalProvider(LocalWidgetHost provides host, LocalIconColors provides iconColors, LocalBadges provides (config.badges to badges)) {
-            HomeScreen(apps, config, tokens, dock, layout, configs::update, { providers = it }, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
+            HomeScreen(apps, config, tokens, dock, layout, configs::update, { providers = it }, drawer, { drawer = it }, needsRole, home, ::askRole) { drawer = false; repo.launch(it) }
             }
             providers?.let { page ->
-                val list = remember { manager.installedProviders.map { it to it.loadLabel(packageManager) }.sortedBy { it.second } }
+                val list = remember { manager.installedProviders.map { it to it.loadLabel(packageManager) }.map { (info, label) -> info to (info.provider.packageName.let { p -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) } + " · " + label) }.sortedBy { it.second } }
                 BackHandler { providers = null }
                 LazyColumn(Modifier.fillMaxSize().background(tokens.menu).safeDrawingPadding().padding(16.dp)) {
                     items(list) { (info, label) ->
@@ -125,7 +126,11 @@ class MainActivity : ComponentActivity() {
 
     private fun addWidget() {
         val grid = configs.config.value.grid
-        val widget = WorkspaceItem("w:$pendingId", ItemType.WIDGET, 0, 0, 0, spanX = minOf(4, grid.columns), spanY = 2, widgetId = pendingId)
+        val info = manager.getAppWidgetInfo(pendingId)
+        val density = resources.displayMetrics.density
+        fun span(pixels: Int?, cell: Int, max: Int) = (((pixels ?: 0) / density).toInt() / cell + 1).coerceIn(1, max)
+        val widget = WorkspaceItem("w:$pendingId", ItemType.WIDGET, 0, 0, 0, spanX = span(info?.minWidth, 88, grid.columns),
+            spanY = span(info?.minHeight, 100, grid.rows), widgetId = pendingId)
         layout.save(layout.items.value + layout.place(layout.items.value, widget, pendingPage, grid))
         pendingId = -1
     }
@@ -144,7 +149,7 @@ class MainActivity : ComponentActivity() {
         needsRole = Build.VERSION.SDK_INT >= 29 && !getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); drawer = false }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (drawer) drawer = false else if (hasWindowFocus()) home++ }
 
     override fun onDestroy() { unregisterReceiver(packages); super.onDestroy() }
 

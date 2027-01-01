@@ -58,15 +58,24 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
                     }
                     .pointerInput(item.id, w, h) {
                         awaitEachGesture {
-                            val down = awaitFirstDown().also { it.consume() }
+                            // App widgets eat touches themselves, so watch them before they do.
+                            val pass = if (current.widgetId != null) PointerEventPass.Initial else PointerEventPass.Main
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+                            if (pass == PointerEventPass.Main) { if (down.isConsumed) return@awaitEachGesture else down.consume() }
                             val quick = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                waitForUpOrCancellation()?.let { it.consume(); tap(it.position, size) }
+                                waitForUpOrCancellation(pass)?.let { if (pass == PointerEventPass.Main) { it.consume(); tap(it.position, size) } }
                                 true
                             }
                             if (quick != null) return@awaitEachGesture
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             drag = Offset.Zero
-                            val done = drag(down.id) { drag = drag!! + it.positionChange(); it.consume() }
+                            var done = false
+                            while (true) {
+                                val change = awaitPointerEvent(pass).changes.find { it.id == down.id } ?: break
+                                if (!change.pressed) { change.consume(); done = true; break }
+                                drag = drag!! + change.positionChange()
+                                change.consume()
+                            }
                             val moved = drag!!
                             drag = null
                             if (!done) return@awaitEachGesture
