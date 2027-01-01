@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -40,7 +41,11 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
     val dock = (dockPackages.mapNotNull { p -> apps.find { it.key.packageName == p } } + apps).distinct().take(config.dock.slots)
     val items by layout.items.collectAsState()
     val byKey = remember(apps) { apps.associateBy { it.key } }
-    LaunchedEffect(apps, config.grid) { layout.sync(apps.map { it.key }, dock.map { it.key }, config.grid) }
+    LaunchedEffect(apps, config.grid, config.drawer.homeApps) {
+        if (apps.isEmpty()) return@LaunchedEffect
+        layout.showApps(config.drawer.homeApps)
+        layout.sync(apps.map { it.key }, (if (config.drawer.homeApps) dock else apps).map { it.key }, config.grid)
+    }
     val count = maxOf(config.pager.pageCount, (items.maxOfOrNull { it.page } ?: 0) + 1)
     val pager = rememberPagerState { count }
     var folderId by remember { mutableStateOf<String?>(null) }
@@ -84,7 +89,7 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
             if (needsRole) BasicText("Сделать лаунчером по умолчанию",
                 Modifier.align(Alignment.CenterHorizontally).glass(tokens, CircleShape, config.glass.strokeWidth).clickable(onClick = askRole).padding(16.dp, 10.dp),
                 style = TextStyle(tokens.text, 13.sp))
-            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { menu = true }, onDoubleTap = { gesture(GestureTrigger.DOUBLE_TAP) }) }) { page ->
+            HorizontalPager(pager, Modifier.weight(1f).pointerInput(Unit) { detectTapGestures(onLongPress = { if (selected == null) menu = true }, onDoubleTap = { gesture(GestureTrigger.DOUBLE_TAP) }) }) { page ->
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
                     val far = kotlin.math.abs(o)
@@ -98,7 +103,7 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
                         PageEffect.PARALLAX_CARD -> { translationX = o * size.width * .2f; scaleX = 1 - far * .12f; scaleY = scaleX }
                         PageEffect.ACCORDION -> { transformOrigin = pivot; scaleX = 1 - far }
                     }
-                }) { WorkspacePage(page, items, byKey, config, tokens, layout, launch, { folderId = it }) { item, rect -> selected = item.id to rect } }
+                }) { WorkspacePage(page, items, byKey, config, tokens, layout, launch, { folderId = it }) { item, rect -> menu = false; selected = item.id to rect } }
             }
             Row(Modifier.align(Alignment.CenterHorizontally).padding(8.dp), Arrangement.spacedBy(6.dp)) {
                 repeat(count) { i ->
@@ -107,6 +112,8 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
                         .background(tokens.text.copy(alpha = if (i == pager.currentPage) 1f else .4f)))
                 }
             }
+            BasicText("Поиск", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
+                .glass(tokens, CircleShape, config.glass.strokeWidth).clickable { searching = true }.padding(22.dp, 7.dp), style = TextStyle(tokens.text, 12.sp))
             if (config.dock.enabled) Row(Modifier.padding(config.dock.sidePadding.dp, 0.dp).padding(bottom = config.dock.bottomPadding.dp)
                 .fillMaxWidth().height(config.dock.height.dp).glass(tokens, RoundedCornerShape(config.dock.radius.dp), config.glass.strokeWidth),
                 Arrangement.SpaceEvenly, Alignment.CenterVertically) {
@@ -133,13 +140,13 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
         val a = config.animation
         val motion: FiniteAnimationSpec<IntOffset> = if (a.speed == 0f) snap() else spring(a.damping, a.stiffness / (a.speed * a.speed))
         AnimatedVisibility(drawer, enter = slideInVertically(motion) { it } + fadeIn(), exit = slideOutVertically(motion) { it } + fadeOut()) {
-            Drawer(apps, config, tokens, launch) { setDrawer(false) }
+            Drawer(apps, config, tokens, update, launch) { setDrawer(false) }
         }
     }
 }
 
 @Composable
-private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, launch: (AppKey) -> Unit, close: () -> Unit) {
+private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens, update: (LauncherConfig) -> Unit, launch: (AppKey) -> Unit, close: () -> Unit) {
     val dismiss by rememberUpdatedState(close)
     val pull = remember {
         object : NestedScrollConnection {
@@ -158,6 +165,38 @@ private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTo
             if (query.isEmpty()) BasicText("Поиск", style = TextStyle(tokens.text.copy(alpha = .6f), 15.sp))
             BasicTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 textStyle = TextStyle(tokens.text, 15.sp), cursorBrush = SolidColor(tokens.accent))
+        }
+        var category by remember { mutableStateOf<String?>(null) }
+        Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+            Chip("Все", tokens, !config.drawer.folders) { update(config.copy(drawer = config.drawer.copy(folders = false))) }
+            Chip("Папки", tokens, config.drawer.folders) { update(config.copy(drawer = config.drawer.copy(folders = true))); category = null }
+        }
+        if (config.drawer.folders && query.isEmpty()) {
+            BackHandler(category != null) { category = null }
+            val groups = remember(apps) { apps.groupBy { it.category }.toList().sortedByDescending { it.second.size } }
+            val open = groups.find { it.first == category }
+            if (open == null) LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(groups, key = { it.first }) { (name, list) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.fillMaxWidth().aspectRatio(1f).glass(tokens, RoundedCornerShape(config.folders.radius.dp), config.folders.strokeWidth)
+                            .clickable { category = name }.padding(12.dp), Arrangement.SpaceEvenly) {
+                            list.take(4).chunked(2).forEach { pair ->
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                                    pair.forEach { AppImage(it, config.icons, Modifier.size(52.dp).clickable { launch(it.key) }) }
+                                }
+                            }
+                        }
+                        BasicText("$name · ${list.size}", Modifier.padding(top = 4.dp), style = TextStyle(tokens.text, 13.sp))
+                    }
+                }
+            } else {
+                Chip("‹ " + open.first, tokens) { category = null }
+                LazyVerticalGrid(GridCells.Fixed(config.drawer.columns), Modifier.fillMaxSize().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(open.second) { Box(contentAlignment = Alignment.Center) { AppIcon(it, config, tokens, true, launch) } }
+                }
+            }
+            return@Column
         }
         val state = rememberLazyGridState()
         val scope = rememberCoroutineScope()

@@ -1,6 +1,7 @@
 package dev.magic.launcher.core.data
 
 import android.content.*
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -18,7 +19,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-data class AppModel(val key: AppKey, val label: String, val icon: ImageBitmap, val glyph: ImageBitmap)
+data class AppModel(val key: AppKey, val label: String, val icon: ImageBitmap, val glyph: ImageBitmap, val category: String = "Другое")
 
 class ConfigRepository(context: Context) {
     private val prefs = context.getSharedPreferences("config", Context.MODE_PRIVATE)
@@ -46,7 +47,7 @@ class AppRepository(private val context: Context) {
                 val icon = themed?.invoke(it.activityInfo.packageName + "/" + it.activityInfo.name) ?: it.loadIcon(pm)
                 icon.setBounds(0, 0, 168, 168)
                 icon.draw(Canvas(bitmap))
-                AppModel(AppKey(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(pm).toString(), bitmap.asImageBitmap(), glyph(icon).asImageBitmap())
+                AppModel(AppKey(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(pm).toString(), bitmap.asImageBitmap(), glyph(icon).asImageBitmap(), category(it.activityInfo.applicationInfo))
             }.sortedBy { it.label.lowercase() }
         }
     }
@@ -77,6 +78,17 @@ class AppRepository(private val context: Context) {
             result.setPixels(pixels, 0, 168, 0, 0, 168, 168)
         }
         return result
+    }
+
+    private fun category(info: ApplicationInfo) = when (info.category) {
+        ApplicationInfo.CATEGORY_GAME -> "Игры"
+        ApplicationInfo.CATEGORY_AUDIO, ApplicationInfo.CATEGORY_VIDEO -> "Медиа"
+        ApplicationInfo.CATEGORY_IMAGE -> "Фото"
+        ApplicationInfo.CATEGORY_SOCIAL -> "Общение"
+        ApplicationInfo.CATEGORY_NEWS -> "Новости"
+        ApplicationInfo.CATEGORY_MAPS -> "Навигация"
+        ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Работа"
+        else -> if (info.flags and ApplicationInfo.FLAG_SYSTEM != 0) "Система" else "Другое"
     }
 
     fun dockPackages(): List<String> = listOf(

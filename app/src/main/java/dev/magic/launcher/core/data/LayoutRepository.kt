@@ -34,6 +34,19 @@ class LayoutRepository(context: Context) {
         }
     }
 
+    /** Moves apps and folders aside while the home screen hides them, and brings them back later. */
+    fun showApps(show: Boolean) {
+        val stash = runCatching { Json.decodeFromString<List<WorkspaceItem>>(prefs.getString("stash", "[]")!!) }.getOrDefault(emptyList())
+        val (apps, others) = items.value.partition { it.app != null || it.folder != null }
+        if (!show && apps.isNotEmpty()) {
+            prefs.edit().putString("stash", Json.encodeToString(apps)).apply()
+            save(others)
+        } else if (show && stash.isNotEmpty()) {
+            prefs.edit().remove("stash").apply()
+            save(stash + others.filter { other -> stash.none { it.id == other.id } })
+        }
+    }
+
     /** Drops uninstalled apps and appends new ones; dock apps stay off the workspace. */
     fun sync(installed: List<AppKey>, dock: List<AppKey>, grid: GridConfig) {
         if (installed.isEmpty()) return
@@ -47,8 +60,10 @@ class LayoutRepository(context: Context) {
             list = list + place(list, WorkspaceItem(it.id(), ItemType.APP, 0, 0, 0, app = it), 0, grid)
         }
         // Items left outside a shrunken grid move to the next free spot.
-        list.filter { it.column + it.spanX > grid.columns || it.row + it.spanY > grid.rows }.forEach {
-            val rest = list.filter { other -> other.id != it.id }
+        list.map { it.id }.forEach { id ->
+            val it = list.first { item -> item.id == id }
+            val rest = list.filter { other -> other.id != id }
+            if (free(rest, it, grid)) return@forEach
             val fitted = it.copy(spanX = minOf(it.spanX, grid.columns), spanY = minOf(it.spanY, grid.rows))
             list = rest + place(rest, fitted, it.page, grid)
         }

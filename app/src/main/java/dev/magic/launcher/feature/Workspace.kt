@@ -58,12 +58,20 @@ fun WorkspacePage(page: Int, items: List<WorkspaceItem>, apps: Map<AppKey, AppMo
                     }
                     .pointerInput(item.id, w, h) {
                         awaitEachGesture {
-                            // App widgets eat touches themselves, so watch them before they do.
-                            val pass = if (current.widgetId != null) PointerEventPass.Initial else PointerEventPass.Main
+                            // App widgets consume touches themselves, so watch them first and ignore consumption.
+                            val widget = current.widgetId != null
+                            val pass = if (widget) PointerEventPass.Initial else PointerEventPass.Main
                             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
-                            if (pass == PointerEventPass.Main) { if (down.isConsumed) return@awaitEachGesture else down.consume() }
+                            if (!widget) { if (down.isConsumed) return@awaitEachGesture else down.consume() }
                             val quick = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                waitForUpOrCancellation(pass)?.let { if (pass == PointerEventPass.Main) { it.consume(); tap(it.position, size) } }
+                                while (true) {
+                                    val change = awaitPointerEvent(pass).changes.find { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        if (!widget && !change.isConsumed) { change.consume(); tap(change.position, size) }
+                                        break
+                                    }
+                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                                }
                                 true
                             }
                             if (quick != null) return@awaitEachGesture
@@ -136,7 +144,8 @@ private fun FolderCard(folder: FolderModel, apps: Map<AppKey, AppModel>, config:
     } else {
         val columns = if (folder.size == FolderSize.LARGE_2X2) 3 else 4
         val rows = if (folder.size == FolderSize.LARGE_2X2) 3 else 1
-        Column(Modifier.fillMaxSize().padding(4.dp).glass(tokens, shape, config.folders.strokeWidth)) {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(4.dp).glass(tokens, shape, config.folders.strokeWidth)) {
             repeat(rows) { row ->
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     repeat(columns) { column ->
@@ -149,6 +158,8 @@ private fun FolderCard(folder: FolderModel, apps: Map<AppKey, AppModel>, config:
                     }
                 }
             }
+            }
+            if (config.labels.onHome) BasicText(folder.title, maxLines = 1, style = TextStyle(tokens.text, config.labels.size.sp))
         }
     }
 }

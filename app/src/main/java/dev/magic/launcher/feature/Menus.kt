@@ -1,6 +1,9 @@
 package dev.magic.launcher.feature
 
+import android.app.Activity
+import android.appwidget.AppWidgetManager
 import android.content.*
+import android.widget.Toast
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.net.Uri
@@ -65,6 +68,19 @@ fun ItemMenu(item: WorkspaceItem, anchor: Rect, tokens: MagicTokens, config: Lau
             } else if (item.folder != null) {
                 Entry("Открыть и настроить", tokens) { close(); openFolder() }
             } else {
+                val widgetId = item.widgetId
+                if (widgetId != null) {
+                    val host = LocalWidgetHost.current
+                    val info = remember(widgetId) { AppWidgetManager.getInstance(context).getAppWidgetInfo(widgetId) }
+                    if (info?.configure != null) Entry("Настроить виджет", tokens) {
+                        close()
+                        runCatching { host?.startAppWidgetConfigureActivityForResult(context as Activity, widgetId, 0, 4, null) }
+                            .onFailure { Toast.makeText(context, "Настройки виджета недоступны", Toast.LENGTH_SHORT).show() }
+                    }
+                    if (info != null) Entry("О приложении", tokens) {
+                        open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + info.provider.packageName)))
+                    }
+                }
                 Entry("Шире", tokens) { change(item.copy(spanX = item.spanX + 1)) }
                 Entry("Уже", tokens) { change(item.copy(spanX = maxOf(1, item.spanX - 1))) }
                 Entry("Выше", tokens) { change(item.copy(spanY = item.spanY + 1)) }
@@ -98,6 +114,9 @@ fun HomeMenu(tokens: MagicTokens, config: LauncherConfig, pages: Int, update: (L
                 Entry("Виджеты приложений…", tokens) { close(); pickWidget() }
             } else {
                 Entry("Настройки лаунчера", tokens) { openSettings() }
+                Entry(if (config.drawer.homeApps) "Скрыть приложения с рабочего стола" else "Вернуть приложения на рабочий стол", tokens) {
+                    update(config.copy(drawer = config.drawer.copy(homeApps = !config.drawer.homeApps))); close()
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Entry("Обои", tokens, Modifier.weight(1f)) {
                         close(); context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Обои"))
