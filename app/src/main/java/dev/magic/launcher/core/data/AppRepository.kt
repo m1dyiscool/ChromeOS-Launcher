@@ -33,13 +33,17 @@ class ConfigRepository(context: Context) {
 class AppRepository(private val context: Context) {
     val apps = MutableStateFlow<List<AppModel>>(emptyList())
 
-    fun reload() {
+    @Volatile private var pack: String? = null
+
+    fun reload(iconPack: String? = pack) {
+        pack = iconPack
         thread {
             val pm = context.packageManager
             val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val themed = iconPack?.let { IconPackParser.load(context, it) }
             apps.value = pm.queryIntentActivities(query, 0).filter { it.activityInfo.packageName != context.packageName }.map {
                 val bitmap = Bitmap.createBitmap(168, 168, Bitmap.Config.ARGB_8888)
-                val icon = it.loadIcon(pm)
+                val icon = themed?.invoke(it.activityInfo.packageName + "/" + it.activityInfo.name) ?: it.loadIcon(pm)
                 icon.setBounds(0, 0, 168, 168)
                 icon.draw(Canvas(bitmap))
                 AppModel(AppKey(it.activityInfo.packageName, it.activityInfo.name), it.loadLabel(pm).toString(), bitmap.asImageBitmap(), glyph(icon).asImageBitmap())

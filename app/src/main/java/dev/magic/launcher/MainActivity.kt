@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.*
 import dev.magic.launcher.core.model.*
 import dev.magic.launcher.feature.LocalWidgetHost
 import dev.magic.launcher.feature.LocalIconColors
+import dev.magic.launcher.feature.LocalBadges
+import dev.magic.launcher.core.system.MediaListener
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import android.content.*
@@ -66,14 +68,22 @@ class MainActivity : ComponentActivity() {
         })
         setContent {
             val config by configs.config.collectAsState()
-            val apps by repo.apps.collectAsState()
+            val all by repo.apps.collectAsState()
+            val apps = remember(all, config.overrides) {
+                all.mapNotNull { app ->
+                    val o = config.overrides[app.key.packageName + "/" + app.key.activity]
+                    if (o?.hidden == true) null else app.copy(label = o?.label ?: app.label)
+                }
+            }
+            val badges by MediaListener.badges.collectAsState()
+            LaunchedEffect(config.icons.iconPack) { repo.reload(config.icons.iconPack) }
             val tokens = remember(config, wallpaper) { magicTokens(this, config) }
             val dock = remember { repo.dockPackages() }
             BackHandler { drawer = false }
-            val iconColors = if (!config.icons.themed) null
+            val iconColors = if (!config.icons.themed || config.icons.iconPack != null) null
                 else if (config.theme.mode == ColorMode.LIGHT_GLASS) lerp(Color.White, tokens.accent, .2f) to lerp(Color.Black, tokens.accent, .55f)
                 else lerp(Color(0xFF15171C), tokens.accent, .3f) to lerp(Color.White, tokens.accent, .35f)
-            CompositionLocalProvider(LocalWidgetHost provides host, LocalIconColors provides iconColors) {
+            CompositionLocalProvider(LocalWidgetHost provides host, LocalIconColors provides iconColors, LocalBadges provides (config.badges to badges)) {
             HomeScreen(apps, config, tokens, dock, layout, configs::update, { providers = it }, drawer, { drawer = it }, needsRole, ::askRole) { drawer = false; repo.launch(it) }
             }
             providers?.let { page ->

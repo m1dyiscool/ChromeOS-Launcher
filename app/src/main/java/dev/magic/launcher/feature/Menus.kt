@@ -21,6 +21,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
+import dev.magic.launcher.core.data.IconPackParser
 import dev.magic.launcher.core.model.*
 import dev.magic.launcher.core.theme.*
 
@@ -33,7 +34,7 @@ private fun Entry(text: String, tokens: MagicTokens, modifier: Modifier = Modifi
 /** Popup next to a long-pressed icon or widget. */
 @Composable
 fun ItemMenu(item: WorkspaceItem, anchor: Rect, tokens: MagicTokens, config: LauncherConfig, close: () -> Unit,
-             openFolder: () -> Unit, change: (WorkspaceItem?) -> Unit, update: (LauncherConfig) -> Unit) {
+             openFolder: () -> Unit, change: (WorkspaceItem?) -> Unit, update: (LauncherConfig) -> Unit, editApp: (AppKey) -> Unit) {
     val context = LocalContext.current
     fun open(intent: Intent) { close(); runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     val app = item.app
@@ -58,6 +59,7 @@ fun ItemMenu(item: WorkspaceItem, anchor: Rect, tokens: MagicTokens, config: Lau
                     Entry(s.shortLabel?.toString().orEmpty(), tokens) { close(); runCatching { launcher.startShortcut(s, null, null) } }
                 }
                 val uri = Uri.parse("package:" + app.packageName)
+                Entry("Изменить", tokens) { close(); editApp(app) }
                 Entry("О приложении", tokens) { open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }
                 Entry("Удалить приложение", tokens) { open(Intent(Intent.ACTION_DELETE, uri)) }
             } else if (item.folder != null) {
@@ -111,6 +113,16 @@ fun HomeMenu(tokens: MagicTokens, config: LauncherConfig, pages: Int, update: (L
                 }
                 Entry(if (config.icons.themed) "Иконки: под обои" else "Иконки: оригинальные", tokens) {
                     update(config.copy(icons = config.icons.copy(themed = !config.icons.themed)))
+                }
+                val context2 = LocalContext.current
+                val packs = remember { IconPackParser.installed(context2) }
+                Entry("Иконпак: " + (packs.find { it.packageName == config.icons.iconPack }?.name ?: "нет"), tokens) {
+                    val next = packs.getOrNull(packs.indexOfFirst { it.packageName == config.icons.iconPack } + 1)?.packageName
+                    update(config.copy(icons = config.icons.copy(iconPack = next)))
+                }
+                Entry("Бейджи: " + config.badges.mode.name.lowercase(), tokens) {
+                    update(config.copy(badges = config.badges.copy(mode = BadgeMode.entries[(config.badges.mode.ordinal + 1) % BadgeMode.entries.size])))
+                    if (Settings.Secure.getString(context2.contentResolver, "enabled_notification_listeners")?.contains(context2.packageName) != true) context2.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Entry(if (config.labels.onHome) "Подписи: вкл" else "Подписи: выкл", tokens, Modifier.weight(1f)) {

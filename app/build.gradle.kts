@@ -7,8 +7,8 @@ plugins {
 android {
     namespace = "dev.magic.launcher"
     compileSdk = 35
-    defaultConfig { applicationId = "dev.magic.launcher"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "0.4" }
-    signingConfigs { create("magic") { storeFile = file("magic.keystore"); storePassword = "android"; keyAlias = "magic"; keyPassword = "android" } }
+    defaultConfig { applicationId = "dev.magic.launcher"; minSdk = 26; targetSdk = 35; versionCode = 5; versionName = "0.5" }
+    signingConfigs { create("magic") { storeFile = file("release.keystore"); storePassword = System.getenv("KEYSTORE_PASSWORD"); keyAlias = "magic"; keyPassword = storePassword } }
     buildTypes { getByName("release") { isMinifyEnabled = true; signingConfig = signingConfigs.getByName("magic"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

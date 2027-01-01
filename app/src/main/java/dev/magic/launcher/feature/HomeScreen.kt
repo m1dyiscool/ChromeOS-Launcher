@@ -20,6 +20,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,10 +44,12 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
     var folderId by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     val folder = items.find { it.id == folderId }
+    var searching by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<AppKey?>(null) }
     var selected by remember { mutableStateOf<Pair<String, Rect>?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().layerBlur(config.glass, drawer || folder != null).safeDrawingPadding()
-            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -20) setDrawer(true) } }) {
+            .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> if (dy < -20) setDrawer(true) else if (dy > 20) searching = true } }) {
             if (needsRole) BasicText("Сделать лаунчером по умолчанию",
                 Modifier.align(Alignment.CenterHorizontally).glass(tokens, CircleShape, config.glass.strokeWidth).clickable(onClick = askRole).padding(16.dp, 10.dp),
                 style = TextStyle(tokens.text, 13.sp))
@@ -82,7 +87,9 @@ fun HomeScreen(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTokens
         if (chosen != null) ItemMenu(chosen, selected!!.second, tokens, config, { selected = null }, { folderId = chosen.id }, { changed ->
             val rest = items.filter { it.id != chosen.id }
             if (changed == null) layout.save(rest) else if (layout.free(rest, changed, config.grid)) layout.save(rest + changed)
-        }, update)
+        }, update) { editing = it }
+        if (searching) Search(apps, config, tokens, update, launch) { searching = false }
+        editing?.let { key -> byKey[key]?.let { AppEditor(it, config, tokens, update) { editing = null } } }
         if (menu) HomeMenu(tokens, config, count, update, { kind ->
             val stack = if (kind == "stack") listOf("clock", "media", "hub") else emptyList()
             val widget = WorkspaceItem("w:" + System.currentTimeMillis(), if (stack.isEmpty()) ItemType.WIDGET else ItemType.SMART_STACK, 0, 0, 0,
@@ -108,8 +115,32 @@ private fun Drawer(apps: List<AppModel>, config: LauncherConfig, tokens: MagicTo
             BasicTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 textStyle = TextStyle(tokens.text, 15.sp), cursorBrush = SolidColor(tokens.accent))
         }
-        LazyVerticalGrid(GridCells.Fixed(config.drawer.columns), Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(shown, key = { it.key.packageName + it.key.activity }) { Box(contentAlignment = Alignment.Center) { AppIcon(it, config, tokens, true, launch) } }
+        val state = rememberLazyGridState()
+        val scope = rememberCoroutineScope()
+        val haptic = LocalHapticFeedback.current
+        var active by remember { mutableStateOf(-1) }
+        val letters = shown.map { (it.label.firstOrNull()?.uppercaseChar() ?: '#') }.distinct()
+        Row(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(GridCells.Fixed(config.drawer.columns), Modifier.weight(1f).padding(top = 16.dp), state, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                items(shown, key = { it.key.packageName + it.key.activity }) { Box(contentAlignment = Alignment.Center) { AppIcon(it, config, tokens, true, launch) } }
+            }
+            if (config.drawer.alphabetScroller && letters.isNotEmpty()) Column(Modifier.width(22.dp).fillMaxHeight()
+                .pointerInput(letters) {
+                    fun pick(y: Float) {
+                        val i = (y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        if (i == active) return
+                        active = i
+                        if (config.drawer.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch { state.scrollToItem(shown.indexOfFirst { (it.label.firstOrNull()?.uppercaseChar() ?: '#') == letters[i] }) }
+                    }
+                    detectVerticalDragGestures(onDragStart = { pick(it.y) }, onDragEnd = { active = -1 }, onDragCancel = { active = -1 }) { c, _ -> pick(c.position.y) }
+                }) {
+                letters.forEachIndexed { i, letter ->
+                    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                        BasicText(letter.toString(), style = TextStyle(if (i == active) tokens.accent else tokens.text, if (i == active) 18.sp else 10.sp))
+                    }
+                }
+            }
         }
     }
 }
